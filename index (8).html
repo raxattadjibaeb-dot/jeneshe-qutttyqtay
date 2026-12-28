@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="kk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Жеңеше, Жаңа жылыңызбен! 🎄✨</title>
+<meta name="theme-color" content="#140a1a">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,600;0,700;1,500;1,600&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:100%;height:100%;overflow:hidden}
+body{background:radial-gradient(circle at 50% 40%,#1d0f24 0%,#140a1a 55%,#0b060f 100%);
+  font-family:'Cormorant Garamond',Georgia,serif;color:#fff;-webkit-tap-highlight-color:transparent}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+#fx{z-index:2;pointer-events:none}
+#text{position:fixed;z-index:3;left:0;right:0;bottom:env(safe-area-inset-bottom);height:27vh;
+  text-align:center;padding:0 20px;pointer-events:none}
+#title{font-style:italic;font-weight:600;font-size:min(8.4vw,6.4vh,56px);line-height:1.15;color:#f3f4ff;
+  text-shadow:0 0 14px rgba(190,200,255,.8),0 0 34px rgba(240,150,210,.6)}
+#line{max-width:620px;margin:1.2vh auto 0;font-style:italic;font-weight:600;line-height:1.35;
+  font-size:min(5.6vw,3.4vh,27px);color:#ffdce9;text-shadow:0 0 16px rgba(240,140,200,.55)}
+.fade{opacity:0;transform:translateY(14px);transition:opacity .9s,transform .9s}
+.fade.show{opacity:1;transform:none}
+button{position:fixed;z-index:5;cursor:pointer;font:600 15px 'Cormorant Garamond',Georgia,serif;
+  color:#ffe1ee;background:rgba(30,14,38,.6);border:1px solid rgba(255,190,220,.4);border-radius:999px;padding:9px 15px}
+#musicBtn{top:calc(12px + env(safe-area-inset-top));right:12px}
+#musicBtn.on{box-shadow:0 0 20px rgba(240,150,200,.45)}
+#replay{top:calc(12px + env(safe-area-inset-top));left:12px}
+[hidden]{display:none}
+</style>
+</head>
+<body>
+<canvas id="tree" aria-label="Жарқыраған шырша"></canvas>
+<canvas id="fx" aria-hidden="true"></canvas>
+<div id="text" aria-live="polite">
+  <h1 id="title" class="fade">Жаңа жылыңызбен!</h1>
+  <p id="line" class="fade"></p>
+</div>
+<button id="musicBtn" aria-pressed="false"><span id="musicIcon">🔇</span> Музыка</button>
+<button id="replay" hidden>↻ Қайта көру</button>
+
+<script>
+const $ = id => document.getElementById(id);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+let sharedAC = null;
+function getAC() {
+  if (!sharedAC) sharedAC = new (window.AudioContext || window.webkitAudioContext)();
+  if (sharedAC.state === 'suspended') sharedAC.resume();
+  return sharedAC;
+}
+
+/* =========================================================
+   MUSIC (music-box synth) — no external files needed
+   ========================================================= */
+(() => {
+  // Өз әніңізді қосқыңыз келсе, файлды index.html жанына салып,
+  // төмендегі жолға атын жазыңыз, мысалы: "song.mp3"
+  const MY_AUDIO_SRC = "";
+
+  let audioEl = null;
+  if (MY_AUDIO_SRC) {
+    audioEl = new Audio(MY_AUDIO_SRC);
+    audioEl.loop = true;
+    audioEl.volume = .55;
+  }
+
+  const NOTE = {
+    D2: 73.42, E2: 82.41, F2: 87.31, G2: 98.00, A2: 110.00, Bb2: 116.54,
+    C3: 130.81, D3: 146.83, E3: 164.81, F3: 174.61, G3: 196.00, A3: 220.00, Bb3: 233.08,
+    C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, G4: 392.00, A4: 440.00, Bb4: 466.16,
+    C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, G5: 783.99, A5: 880.00, Bb5: 932.33,
+    C6: 1046.50, D6: 1174.66
+  };
+
+  const BEAT = 60 / 76; // 76 BPM, 3/4 вальс
+  const melody = [
+    'A4','C5','F5',   'E5','C5','G4',   'F4','A4','D5',   'Bb4','D5','F5',
+    'C5','F5','A5',   'G5','E5','C5',   'D5','F5','Bb5',  'C6','G5','E5'
+  ];
+  const bass = ['F2','E2','D2','Bb2','F2','C3','Bb2','C3'];
+  const chords = [
+    ['F3','A3','C4'], ['E3','G3','C4'], ['D3','F3','A3'], ['Bb2','D3','F3'],
+    ['F3','A3','C4'], ['C3','E3','G3'], ['Bb2','D3','F3'], ['C3','E3','G3']
+  ];
+
+  let musicOn = false, timer = null, nextT = 0, bar = 0, master = null, bus = null;
+
+  function makeReverb(ac, sec, decay) {
+    const rate = ac.sampleRate;
+    const len = Math.floor(rate * sec);
+    const impulse = ac.createBuffer(2, len, rate);
+    for (let ch = 0; ch < 2; ch++) {
+      const d = impulse.getChannelData(ch);
+      for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, decay);
+    }
+    const conv = ac.createConvolver();
+    conv.buffer = impulse;
+    return conv;
+  }
+
+  function ensureGraph() {
+    const ac = getAC();
+    if (master) return ac;
+    master = ac.createGain();
+    master.gain.value = 0;
+    const comp = ac.createDynamicsCompressor();
+    master.connect(comp);
+    comp.connect(ac.destination);
+
+    bus = ac.createGain();
+    bus.gain.value = 1;
+    bus.connect(master);
+
+    const rev = makeReverb(ac, 3, 2.2);
+    const wet = ac.createGain();
+    wet.gain.value = .4;
+    bus.connect(rev);
+    rev.connect(wet);
+    wet.connect(master);
+    return ac;
+  }
+
+  function bell(ac, freq, time, dur, vol) {
+    const o1 = ac.createOscillator();
+    const o2 = ac.createOscillator();
+    const g = ac.createGain();
+    const g2 = ac.createGain();
+    o1.type = 'triangle'; o1.frequency.value = freq;
+    o2.type = 'sine'; o2.frequency.value = freq * 2.005;
+    g2.gain.value = .22;
+    o1.connect(g); o2.connect(g2); g2.connect(g);
+    g.connect(bus);
+    g.gain.setValueAtTime(0, time);
+    g.gain.linearRampToValueAtTime(vol, time + .015);
+    g.gain.exponentialRampToValueAtTime(.0001, time + Math.max(.5, dur * 2.4));
+    o1.start(time); o2.start(time);
+    o1.stop(time + dur * 3 + 1);
+    o2.stop(time + dur * 3 + 1);
+  }
+
+  function pad(ac, freqs, time, dur, vol) {
+    freqs.forEach((f, i) => {
+      const o = ac.createOscillator();
+      const g = ac.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      o.detune.value = (i - 1) * 5;
+      g.gain.setValueAtTime(0, time);
+      g.gain.linearRampToValueAtTime(vol, time + .7);
+      g.gain.linearRampToValueAtTime(0, time + dur + .9);
+      o.connect(g); g.connect(bus);
+      o.start(time); o.stop(time + dur + 1);
+    });
+  }
+
+  function bassNote(ac, freq, time, dur, vol) {
+    const o = ac.createOscillator();
+    const o2 = ac.createOscillator();
+    const g = ac.createGain();
+    const g2 = ac.createGain();
+    o.type = 'sine'; o.frequency.value = freq;
+    o2.type = 'triangle'; o2.frequency.value = freq * 2;
+    g2.gain.value = .18;
+    o.connect(g); o2.connect(g2); g2.connect(g);
+    g.connect(bus);
+    g.gain.setValueAtTime(0, time);
+    g.gain.linearRampToValueAtTime(vol, time + .04);
+    g.gain.exponentialRampToValueAtTime(.0001, time + dur * 1.6);
+    o.start(time); o2.start(time);
+    o.stop(time + dur * 2 + .5);
+    o2.stop(time + dur * 2 + .5);
+  }
+
+  function scheduleBar(ac, idx, t0) {
+    const barLen = 3 * BEAT;
+    const base = (idx % 8) * 3;
+    for (let i = 0; i < 3; i++) bell(ac, NOTE[melody[base + i]], t0 + i * BEAT, BEAT, .15);
+    bassNote(ac, NOTE[bass[idx % 8]], t0, barLen, .2);
+    pad(ac, chords[idx % 8].map(n => NOTE[n]), t0, barLen, .03);
+  }
+
+  function scheduler() {
+    if (!musicOn || audioEl) return;
+    const ac = sharedAC;
+    if (!ac) return;
+    while (nextT < ac.currentTime + .6) {
+      scheduleBar(ac, bar, nextT);
+      nextT += 3 * BEAT;
+      bar++;
+    }
+  }
+
+  function startMusic() {
+    if (musicOn) return;
+
+    if (audioEl) {
+      audioEl.play().catch(() => {});
+      musicOn = true;
+      updateBtn();
+      return;
+    }
+
+    const ac = ensureGraph();
+    musicOn = true;
+    bar = 0;
+    nextT = ac.currentTime + .15;
+    master.gain.cancelScheduledValues(ac.currentTime);
+    master.gain.setValueAtTime(0, ac.currentTime);
+    master.gain.linearRampToValueAtTime(.8, ac.currentTime + 1.2);
+    clearInterval(timer);
+    timer = setInterval(scheduler, 140);
+    scheduler();
+    updateBtn();
+  }
+
+  function stopMusic() {
+    if (!musicOn) return;
+    musicOn = false;
+    if (audioEl) {
+      audioEl.pause();
+      updateBtn();
+      return;
+    }
+    clearInterval(timer);
+    const ac = sharedAC;
+    if (master && ac) {
+      master.gain.cancelScheduledValues(ac.currentTime);
+      master.gain.linearRampToValueAtTime(0, ac.currentTime + .5);
+    }
+    updateBtn();
+  }
+
+  const btn = $('musicBtn');
+  function updateBtn() {
+    btn.classList.toggle('on', musicOn);
+    $('musicIcon').textContent = musicOn ? '🔊' : '🔇';
+    btn.setAttribute('aria-pressed', musicOn ? 'true' : 'false');
+  }
+  btn.addEventListener('click', () => { musicOn ? stopMusic() : startMusic(); });
+
+  window.startMusic = startMusic;
+  window.stopMusic = stopMusic;
+})();
+
+
+/* браузер музыканы тек басқаннан кейін қосуға рұқсат береді */
+addEventListener('pointerdown', e => {
+  if (!e.target.closest('button')) window.startMusic();
+}, { once: true });
+
+(() => {
+  const TC = $('tree'), g = TC.getContext('2d');
+  const FC = $('fx'), f = FC.getContext('2d');
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp = v => v < 0 ? 0 : v > 1 ? 1 : v;
+  const ease = v => 1 - Math.pow(1 - clamp(v), 3);
+  const TAU = Math.PI * 2;
+  let W, H, CX, TOP, BASE, TH, R;
+
+  const COLORS = ['#a04e88', '#d866a6', '#ff9ad0', '#ffc4e2', '#ffffff'];
+  let parts = [], stars = [], ground = [];
+
+  function glowSprite(rgb) {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const x = c.getContext('2d'), gr = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+    gr.addColorStop(0, 'rgba(255,255,255,1)');
+    gr.addColorStop(.25, 'rgba(' + rgb + ',.55)');
+    gr.addColorStop(1, 'rgba(' + rgb + ',0)');
+    x.fillStyle = gr; x.fillRect(0, 0, 64, 64);
+    return c;
+  }
+  const glow = glowSprite('255,130,205');
+
+  function make() {
+    const n = Math.min(innerWidth, innerHeight) < 600 ? 9500 : 14000;
+    parts = [];
+    for (let i = 0; i < n; i++) {
+      const h = 1 - Math.sqrt(Math.random());            // төменгі жағы қалың
+      const tier = (h * 8) % 1;                          // бұтақ қабаттары
+      const depth = Math.pow(Math.random(), .35);
+      const c = Math.random();
+      parts.push({
+        h: clamp(h + rnd(-.008, .008)),
+        r: (1 - h) * (1.08 - tier * .3) * depth + rnd(0, .025),
+        a: rnd(0, TAU),
+        c: c < .3 ? 0 : c < .6 ? 1 : c < .84 ? 2 : c < .95 ? 3 : 4,
+        s: Math.random() < .03 ? rnd(3, 4.6) : rnd(1.2, 2.6),
+        tw: rnd(0, TAU), sp: rnd(1, 4),
+        sx: rnd(-1, 1), sy: rnd(-1, 1), d: rnd(0, .9)
+      });
+    }
+    parts.sort((a, b) => a.c - b.c);
+    stars = Array.from({ length: 90 }, () => ({ x: Math.random(), y: Math.random(), s: rnd(.8, 2.6), p: rnd(0, TAU), v: rnd(.004, .018) }));
+    ground = Array.from({ length: 420 }, () => ({ a: rnd(0, TAU), r: Math.sqrt(Math.random()) * 1.3, p: rnd(0, TAU), s: rnd(.8, 2.4) }));
+  }
+
+  function resize() {
+    const d = Math.min(devicePixelRatio || 1, 2);
+    W = innerWidth; H = innerHeight;
+    for (const c of [TC, FC]) {
+      c.width = W * d; c.height = H * d;
+      c.getContext('2d').setTransform(d, 0, 0, d, 0, 0);
+    }
+    CX = W / 2;
+    TOP = H * .1;
+    BASE = H * .67;
+    TH = BASE - TOP;
+    R = Math.min(W * .43, TH * .58);
+  }
+
+  /* ---------- шырша ---------- */
+  function drawStars(t) {
+    g.fillStyle = '#fff';
+    for (const s of stars) {
+      g.globalAlpha = .2 + .5 * (.5 + .5 * Math.sin(t * 1.4 + s.p));
+      g.fillRect(s.x * W, ((s.y + t * s.v) % 1) * H, s.s, s.s);
+    }
+  }
+
+  function drawSpiral(t, rot, front, dim) {
+    const prog = clamp((t - 3.8) / 2.8);
+    if (!prog) return;
+    const turns = 5, N = 360;
+    let prev = null;
+    g.lineCap = 'round';
+    for (let i = 0; i <= N * prog; i++) {
+      const k = i / N;                                  // 0 = төменде
+      const a = k * turns * TAU + rot * 1.6;
+      const h = .015 + k * .9;
+      const rad = R * (1 - h) * 1.14 + 5;
+      const z = Math.sin(a);
+      const p = [CX + Math.cos(a) * rad, BASE - h * TH + z * rad * .2, z];
+      if (prev && (z >= 0) === front) {
+        const al = (front ? .35 + .65 * Math.min(1, z * 2.5) : .13) * dim;
+        for (const [wd, col, m] of [[9, '#ff6fc0', .16], [4, '#ff9fd6', .5], [1.6, '#fff', 1]]) {
+          g.globalAlpha = al * m; g.strokeStyle = col; g.lineWidth = wd;
+          g.beginPath(); g.moveTo(prev[0], prev[1]); g.lineTo(p[0], p[1]); g.stroke();
+        }
+      }
+      prev = p;
+    }
+  }
+
+  function heartPath(x, y, s) {
+    g.beginPath();
+    g.moveTo(x, y + s * .9);
+    g.bezierCurveTo(x - s * 1.5, y - s * .1, x - s * .8, y - s * 1.25, x, y - s * .45);
+    g.bezierCurveTo(x + s * .8, y - s * 1.25, x + s * 1.5, y - s * .1, x, y + s * .9);
+    g.closePath();
+  }
+
+  function drawTopper(t, dim) {
+    const k = ease((t - 6.2) / .9);
+    if (!k) return;
+    const s = Math.max(13, R * .11) * k * (1 + .06 * Math.sin(t * 3));
+    const y = TOP - s * .35;
+    g.globalAlpha = .9 * dim;
+    g.drawImage(glow, CX - s * 3, y - s * 3, s * 6, s * 6);
+    g.globalAlpha = dim;
+    g.shadowColor = '#ff7cc6'; g.shadowBlur = 22;
+    g.fillStyle = '#ffd9ee'; g.strokeStyle = '#fff'; g.lineWidth = 2.5;
+    heartPath(CX, y, s); g.fill(); g.stroke();
+    g.shadowBlur = 0;
+  }
+
+  function drawGift(t, dim) {
+    const k = ease((t - 6.6) / .9);
+    if (!k) return;
+    const s = Math.max(30, R * .2);
+    const x = CX - s / 2, y = BASE - s * .72 + (1 - k) * 24;
+    g.globalAlpha = k * dim;
+    g.shadowColor = '#ffb5da'; g.shadowBlur = 24;
+    g.fillStyle = '#fff1f7'; g.fillRect(x, y, s, s * .78);
+    g.shadowBlur = 0;
+    g.fillStyle = '#fff'; g.fillRect(x - s * .07, y, s * 1.14, s * .22);
+    g.fillStyle = '#f6a5cb'; g.fillRect(CX - s * .08, y, s * .16, s * .78);
+    g.strokeStyle = '#ffc9e2'; g.lineWidth = Math.max(2.5, s * .07);
+    for (const dir of [-1, 1]) {
+      g.beginPath();
+      g.ellipse(CX + dir * s * .2, y - s * .12, s * .2, s * .11, dir * .35, 0, TAU);
+      g.stroke();
+    }
+  }
+
+  function drawTree(t, dim) {
+    g.globalCompositeOperation = 'source-over';
+    g.clearRect(0, 0, W, H);
+    drawStars(t);
+    const rot = calm ? 0 : t * .22;
+
+    g.globalCompositeOperation = 'lighter';
+    g.fillStyle = '#ff9ed2';
+    const gk = clamp((t - .5) / 3);
+    for (const q of ground) {
+      g.globalAlpha = gk * dim * (.25 + .5 * (.5 + .5 * Math.sin(t * 2 + q.p)));
+      g.fillRect(CX + Math.cos(q.a + rot) * q.r * R, BASE + Math.sin(q.a + rot) * q.r * R * .13, q.s, q.s);
+    }
+
+    drawSpiral(t, rot, false, dim);
+
+    let col = -1;
+    for (let i = 0; i < parts.length; i++) {
+      const p = parts[i];
+      const k = ease((t - p.h * 3.4 - p.d) / 1.5);       // төменнен жоғары жиналады
+      if (!k) continue;
+      const a = p.a + rot, z = Math.sin(a), rad = p.r * R;
+      let x = CX + Math.cos(a) * rad;
+      let y = BASE - p.h * TH * .98 + z * rad * .18;
+      if (k < 1 && !calm) {
+        x += (CX + p.sx * W * .6 - x) * (1 - k);
+        y += (H * .5 + p.sy * H * .5 - y) * (1 - k);
+      }
+      if (p.c !== col) { col = p.c; g.fillStyle = COLORS[col]; }
+      const tw = .8 + .2 * Math.sin(t * p.sp + p.tw);
+      g.globalAlpha = k * dim * tw * (.82 + .18 * z);
+      g.fillRect(x, y, p.s, p.s);
+      if (i % 61 === 0) {
+        const s = 12 + 9 * tw;
+        g.globalAlpha = k * dim * tw * (.45 + .3 * z);
+        g.drawImage(glow, x - s / 2, y - s / 2, s, s);
+      }
+    }
+
+    g.globalCompositeOperation = 'source-over';
+    drawSpiral(t, rot, true, dim);
+    drawTopper(t, dim);
+    drawGift(t, dim);
+    g.globalAlpha = 1;
+  }
+
+  /* ---------- салют және 2027 ---------- */
+  let rockets = [], sparks = [], digits = [];
+  const PAL = ['#ff8fc8', '#ffd36b', '#ffffff', '#b9a2ff', '#ffb3c6', '#8fd8ff'];
+
+  function boom(freq, vol, dur) {
+    if (!sharedAC || sharedAC.state !== 'running' || !$('musicBtn').classList.contains('on')) return;
+    const ac = sharedAC, n = Math.floor(ac.sampleRate * dur);
+    const buf = ac.createBuffer(1, n, ac.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 3);
+    const src = ac.createBufferSource(), lp = ac.createBiquadFilter(), gn = ac.createGain();
+    src.buffer = buf; lp.type = 'lowpass'; lp.frequency.value = freq; gn.gain.value = vol;
+    src.connect(lp).connect(gn).connect(ac.destination); src.start();
+  }
+
+  function launch() {
+    const y = rnd(.1, .42) * H;
+    rockets.push({ x: rnd(.12, .88) * W, y: H, ty: y, vy: -Math.sqrt(2 * .16 * (H - y)), c: PAL[Math.random() * PAL.length | 0] });
+  }
+
+  function make2027() {
+    const o = document.createElement('canvas'); o.width = W; o.height = H;
+    const c = o.getContext('2d', { willReadFrequently: true });
+    const fs = Math.min(W * .34, H * .24, 260);
+    c.font = '700 ' + fs + 'px "Cormorant Garamond", Georgia, serif';
+    c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillStyle = '#fff';
+    c.fillText('2027', W / 2, H * .34);
+    const d = c.getImageData(0, 0, W, H).data, st = Math.max(4, Math.round(fs / 30));
+    digits = [];
+    for (let y = 0; y < H; y += st) for (let x = 0; x < W; x += st) {
+      if (d[(y * W + x) * 4 + 3] > 128) digits.push({
+        x: rnd(0, W), y: rnd(0, H), tx: x, ty: y, s: st * .8, p: rnd(0, TAU),
+        vx: rnd(-3, 3), vy: rnd(-3.5, 1.5)
+      });
+    }
+  }
+
+  function stepFx(age) {                      // age: 2027 пайда болғаннан бергі секунд
+    f.globalCompositeOperation = 'destination-out';
+    f.globalAlpha = 1;
+    f.fillStyle = 'rgba(0,0,0,.24)';
+    f.fillRect(0, 0, W, H);
+    f.globalCompositeOperation = 'lighter';
+    f.lineCap = 'round';
+
+    for (const r of rockets) {
+      r.y += r.vy; r.vy += .16;
+      f.fillStyle = '#ffe3b0'; f.fillRect(r.x - 1.5, r.y, 3, 7);
+      if (r.vy >= -1) {
+        r.done = true;
+        const pow = Math.min(W, H) / 95;
+        for (let i = 0; i < 110; i++) {
+          const a = rnd(0, TAU), v = pow * Math.sqrt(1 - Math.pow(rnd(-1, 1), 2));
+          sparks.push({ x: r.x, y: r.y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, l: 1, d: rnd(.011, .018), c: i % 6 ? r.c : '#fff' });
+        }
+        boom(500, .18, 1.4);
+      }
+    }
+    rockets = rockets.filter(r => !r.done);
+
+    for (const p of sparks) {
+      const px = p.x, py = p.y;
+      p.x += p.vx; p.y += p.vy; p.vx *= .965; p.vy = p.vy * .965 + .045; p.l -= p.d;
+      f.globalAlpha = clamp(p.l * 1.4); f.strokeStyle = p.c; f.lineWidth = 2;
+      f.beginPath(); f.moveTo(px, py); f.lineTo(p.x, p.y); f.stroke();
+    }
+    sparks = sparks.filter(p => p.l > 0);
+
+    if (digits.length) {
+      f.globalCompositeOperation = 'source-over';
+      const out = age - 5;                    // 5 секундтан кейін тарап жоғалады
+      for (const p of digits) {
+        if (out < 0) { p.x += (p.tx - p.x) * .05; p.y += (p.ty - p.y) * .05; }
+        else { p.x += p.vx; p.y += p.vy; p.vy += .03; }
+        f.globalAlpha = clamp(.7 + .3 * Math.sin(age * 6 + p.p)) * clamp(1 - out / 1.8);
+        f.fillStyle = p.p < 2 ? '#ffd9ec' : p.p < 4 ? '#ffe9b8' : '#eef1ff';
+        f.fillRect(p.x, p.y, p.s, p.s);
+      }
+      if (out > 1.8) digits = [];
+    }
+    f.globalAlpha = 1;
+  }
+
+  /* ---------- сценарий ---------- */
+  const LINES = [
+    'Жеңеше, сізді келе жатқан 2027 жаңа жылымен шын жүректен құттықтаймын!',
+    'Жаңа жыл сізге және отбасыңызға тек қуаныш, мол бақыт, зор денсаулық пен береке әкелсін.',
+    'Әрбір күніңіз жақсы жаңалықтарға толы болып, ойлаған армандарыңыз орындала берсін.',
+    'Отбасымыздың амандығын көріп, әрдайым жүзіңізден күлкі кетпесін.',
+    'Шаңырақтарыңыздан шаттық пен береке арылмасын!',
+    'Жаңа жыл тек жақсылықтарымен келсін! ❤️🎁🎉'
+  ];
+  const TITLE_AT = 7, FIRST = 8.5, EACH = 4.6;
+  const FIRE = FIRST + LINES.length * EACH;
+  const DIGITS = FIRE + 2.5, END = DIGITS + 7.2;
+
+  let t = 0, last = 0, acc = 0, shown = -1, nextRocket = 0, made = false, ended = false, dim = 1;
+  const title = $('title'), line = $('line');
+
+  function reset() {
+    t = 0; shown = -1; nextRocket = FIRE; made = false; ended = false; dim = 1;
+    rockets = []; sparks = []; digits = [];
+    f.clearRect(0, 0, W, H);
+    title.classList.remove('show'); line.classList.remove('show');
+    $('replay').hidden = true;
+  }
+
+  function script() {
+    title.classList.toggle('show', t >= TITLE_AT && (t < FIRE || ended));
+
+    const i = Math.floor((t - FIRST) / EACH);
+    if (i >= 0 && i < LINES.length) {
+      const inside = (t - FIRST) % EACH;
+      if (shown !== i) { shown = i; line.textContent = LINES[i]; }
+      line.classList.toggle('show', inside > .05 && inside < EACH - .8);
+    } else if (!ended) line.classList.remove('show');
+
+    if (t >= FIRE && t < END - 2 && t >= nextRocket) {
+      launch();
+      if (Math.random() < .5) launch();
+      nextRocket = t + .55;
+    }
+    if (t >= DIGITS && !made) { made = true; make2027(); }
+    if (t >= END && !ended) {
+      ended = true;
+      line.textContent = LINES[LINES.length - 1];
+      line.classList.add('show');
+      $('replay').hidden = false;
+    }
+  }
+
+  function frame(now) {
+    const dt = Math.min((now - (last || now)) / 1000, .1);
+    last = now; t += dt; acc += dt;
+    script();
+    const target = t >= FIRE && t < END ? .22 : 1;
+    dim += (target - dim) * Math.min(1, dt * 2);
+    drawTree(t, dim);
+    while (acc >= 1 / 60) { stepFx(t - DIGITS); acc -= 1 / 60; }
+    requestAnimationFrame(frame);
+  }
+
+  resize(); make(); reset();
+  addEventListener('resize', () => { resize(); if (digits.length) make2027(); });
+  $('replay').addEventListener('click', reset);
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
